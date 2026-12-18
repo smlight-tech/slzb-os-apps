@@ -1,0 +1,9 @@
+{
+    "name": "Software Zigbee Router",
+    "folder": "zb_router",
+    "ver": "1.0.0",
+    "desc": "Zigbee router with a web interface. Uses Zigbee coordinator firmware.",
+    "img": "icon.png",
+    "permissions": [],
+    "minFw": "v3.5.0.dev1"
+}

@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<!--
+    Software Zigbee Router - SLZB-OS app page.
+
+    Runs inside a sandboxed iframe; everything goes through the BeApp SDK (postMessage bridge).
+    The Berry backend (app.be) drives the radio; this page shows its status and sends the user's commands.
+-->
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Software Zigbee Router</title>
+    <link rel="stylesheet" href="/css/merged.css">
+    <style>
+        .mono { font-family: var(--bs-font-monospace); }
+        .kv { width: 100%; }
+        .kv td { padding: .2em .6em .2em 0; border: 0; vertical-align: top; }
+        .kv td:first-child { color: var(--bs-secondary-color); white-space: nowrap; width: 1%; }
+        .kv td:last-child { font-variant-numeric: tabular-nums; word-break: break-all; }
+        .chan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.2em, 1fr)); gap: .25em .5em; }
+        .chan-grid .form-check { margin: 0; }
+        .log { max-height: 16em; overflow-y: auto; font-size: .85em; }
+        .log div { white-space: pre-wrap; }
+        .tbl-wrap { overflow-x: auto; }
+        .tbl-wrap td, .tbl-wrap th { white-space: nowrap; }
+        .lqi-bar { display: inline-block; height: .55em; border-radius: .3em; background: var(--bs-primary); vertical-align: middle; margin-left: .4em; }
+        #stateText:empty, #msgBox:empty { display: none; }
+        details > summary { cursor: pointer; }
+    </style>
+</head>
+<body class="p-3 bg-body">
+    <div class="row g-3">
+        <!-- ================= router ================= -->
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body">
+                    <h5 class="card-title d-flex align-items-center gap-2 flex-wrap">
+                        Software Zigbee Router
+                        <span id="stateBadge" class="badge bg-secondary">…</span>
+                        <span id="verInfo" class="text-body-secondary small fw-normal"></span>
+                    </h5>
+                    <p class="small text-body-secondary mb-2">
+                        Runs a radio with the Zigbee <b>coordinator</b> firmware as a Zigbee <b>router</b> of another
+                        network, without flashing the router firmware. EFR32 (EmberZNet) and TI (Z-Stack) radios.
+                    </p>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-12 col-md-8">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text">Radio</span>
+                                <select id="chip" class="form-select"></select>
+                            </div>
+                        </div>
+                        <div class="col-12 col-md-4 d-flex gap-2">
+                            <button id="startBtn" class="btn btn-sm btn-primary flex-fill">Start router</button>
+                            <button id="stopBtn" class="btn btn-sm btn-outline-danger flex-fill">Stop router</button>
+                        </div>
+                    </div>
+
+                    <div id="stateText" class="small mb-2"></div>
+                    <div id="msgBox" class="alert alert-secondary small py-2 mb-2"></div>
+                    <div id="confirmBar" class="alert alert-warning small py-2 mb-2 d-none">
+                        <div id="confirmText" class="mb-2"></div>
+                        <div class="d-flex gap-2">
+                            <button id="confirmYes" class="btn btn-sm btn-warning">Continue</button>
+                            <button id="confirmNo" class="btn btn-sm btn-outline-secondary">Cancel</button>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2">
+                        <button id="refreshBtn" class="btn btn-sm btn-outline-secondary">Refresh</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= status ================= -->
+        <div class="col-12 col-md-6">
+            <div class="card h-100">
+                <div class="card-body">
+                    <h6 class="card-title">Radio</h6>
+                    <table class="kv small"><tbody id="radioInfo"></tbody></table>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-md-6">
+            <div class="card h-100">
+                <div class="card-body">
+                    <h6 class="card-title">Network</h6>
+                    <table class="kv small"><tbody id="nwkInfo"></tbody></table>
+                    <button id="leaveBtn" class="btn btn-sm btn-outline-danger mt-2">Leave the network</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= networks nearby ================= -->
+        <div class="col-12" id="netsCard">
+            <div class="card">
+                <div class="card-body">
+                    <h6 class="card-title d-flex align-items-center gap-2 flex-wrap">
+                        Networks nearby
+                        <span id="netsAgo" class="text-body-secondary small fw-normal"></span>
+                    </h6>
+                    <button id="scanBtn" class="btn btn-sm btn-primary mb-2">Scan Zigbee networks</button>
+                    <div id="netsNote" class="small text-body-secondary mb-2"></div>
+                    <div class="tbl-wrap">
+                        <table class="table table-sm small mb-0">
+                            <thead><tr><th>Channel</th><th>PAN ID</th><th>Extended PAN ID</th><th>Joining</th><th>Signal</th><th></th></tr></thead>
+                            <tbody id="netsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= neighbours ================= -->
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body">
+                    <h6 class="card-title d-flex align-items-center gap-2 flex-wrap">
+                        Neighbours
+                        <span id="neighAgo" class="text-body-secondary small fw-normal"></span>
+                    </h6>
+                    <div id="neighNote" class="small text-body-secondary mb-2"></div>
+                    <div class="tbl-wrap">
+                        <table class="table table-sm small mb-0">
+                            <thead id="neighHead"></thead>
+                            <tbody id="neighBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= scan settings ================= -->
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body">
+                    <h6 class="card-title">Scan settings</h6>
+                    <div class="small mb-1">Channels to scan</div>
+                    <div id="chanGrid" class="chan-grid small mb-2"></div>
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button class="btn btn-sm btn-outline-secondary" data-chans="all">All</button>
+                        <button class="btn btn-sm btn-outline-secondary" data-chans="11,15,20,25">11, 15, 20, 25</button>
+                        <button class="btn btn-sm btn-outline-secondary" data-chans="">None</button>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-6 col-md-3" id="txPowerCol">
+                            <label class="form-label small mb-1" for="txPower">TX power, dBm</label>
+                            <input id="txPower" type="number" min="-20" max="20" step="1" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <button id="saveBtn" class="btn btn-sm btn-primary w-100" disabled>Save</button>
+                        </div>
+                    </div>
+                    <div class="form-text small">
+                        The channels are used by the next scan, the TX power (EFR32 radios) by the next join.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= log ================= -->
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body">
+                    <h6 class="card-title">Log</h6>
+                    <div id="log" class="log"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= help ================= -->
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body small">
+                    <details>
+                        <summary class="fw-semibold">How it works</summary>
+                        <ol class="mt-2 mb-2">
+                            <li>Choose a radio with the Zigbee coordinator firmware and press <b>Start router</b>. The app
+                                takes the radio from its Zigbee socket: disconnect Zigbee2MQTT / ZHA from it first.</li>
+                            <li>Open <b>permit join</b> on the network the radio has to join, press
+                                <b>Scan Zigbee networks</b> and <b>Join</b> that network in the list (it says
+                                “open” while it lets devices join).</li>
+                            <li>The coordinator of that network interviews the new router; the app answers it
+                                (manufacturer SMLIGHT, model "Software Zigbee Router"). The routing itself runs in the radio.</li>
+                        </ol>
+                        <ul class="mb-0">
+                            <li>A radio that was a coordinator loses <b>its own network</b> with the first join: its
+                                devices would have to pair again. To make it a coordinator again, start Zigbee2MQTT / ZHA
+                                on it - they form a new network on it.</li>
+                            <li>Turn on <b>Start on boot</b> on the app card: after a restart of the device the radio is
+                                back in its network only with the app running. An EFR32 radio stays in the network without
+                                the app, but nobody answers the coordinator's checks then, and it may show the router
+                                offline.</li>
+                            <li><b>Stop router</b> gives the radio back to its Zigbee socket; the radio stays in the network
+                                until it restarts. <b>Leave the network</b> takes it out of the network.</li>
+                            <li>A radio with <b>ZeroStack</b> firmware needs no app: switch it to the Zigbee Router mode on
+                                its Mode page.</li>
+                            <li>A firmware update of the radio pauses the router; it starts again when the update is over.</li>
+                        </ul>
+                    </details>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/js/beAppSdk.js"></script>
+    <script>
+        const $ = (id) => document.getElementById(id);
+        const cmd = (obj) => BeApp.sendMessage(JSON.stringify(obj));
+        const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        const hex4 = (v) => "0x" + v.toString(16).toUpperCase().padStart(4, "0");
+        const ALL = 0x07FFF800;
+        const LOG_MAX = 100;
+
+        const STATES = {
+            off: ["bg-secondary", "Stopped", "The router does not run: the radio belongs to its Zigbee socket."],
+            starting: ["bg-warning text-dark", "Starting…", "Taking the radio and asking what it is."],
+            waiting: ["bg-warning text-dark", "Waiting for the radio", ""],
+            error: ["bg-danger", "Error", ""],
+            coordinator: ["bg-secondary", "Not a router yet", "The radio is set up as a coordinator. Joining a network clears its own network and makes it a router of that one."],
+            nonet: ["bg-secondary", "No network", "Open permit join on the network the radio has to join, scan the Zigbee networks and join it."],
+            joining: ["bg-warning text-dark", "Joining…", ""],
+            joined: ["bg-success", "Router in a network", ""],
+            leaving: ["bg-warning text-dark", "Leaving…", ""],
+        };
+        const NODE_TYPES = ["Coordinator", "Router", "End device"];
+        const RELATIONS = ["Parent", "Child", "Sibling", "None", "Former child"];
+
+        let st = null;            // the last status of the backend
+        let settingsDirty = false;
+        let confirmAction = null;
+
+        function dur(ms) {
+            if (ms == null) return "—";
+            const s = Math.floor(ms / 1000);
+            if (s < 60) return `${s} s`;
+            const m = Math.floor(s / 60);
+            if (m < 60) return `${m} min ${s % 60} s`;
+            const h = Math.floor(m / 60);
+            if (h < 48) return `${h} h ${m % 60} min`;
+            return `${Math.floor(h / 24)} d ${h % 24} h`;
+        }
+
+        function kv(rows) {
+            return rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("");
+        }
+
+        function chanList(mask) {
+            const out = [];
+            for (let c = 11; c <= 26; c++) if (mask & (1 << c)) out.push(c);
+            return out;
+        }
+
+        function selectedRadio() {
+            if (!st) return null;
+            return (st.radios || []).find((r) => r.id === +$("chip").value) || null;
+        }
+
+        // ================= rendering =================
+        function renderRadios() {
+            const sel = $("chip");
+            if (document.activeElement === sel) return;
+            const radios = st.radios || [];
+            const kinds = { ezsp: "EFR32 · EmberZNet", znp: "TI · Z-Stack" };
+            let html = st.chip === 0 ? `<option value="0">— choose a radio —</option>` : "";
+            for (const r of radios) {
+                const label = `Radio ${r.id}: ${r.model}${kinds[r.kind] ? " (" + kinds[r.kind] + ")" : ""}${r.usable ? "" : " — " + r.note}`;
+                html += `<option value="${r.id}"${r.usable || r.id === st.chip ? "" : " disabled"}>${esc(label)}</option>`;
+            }
+            if (!radios.length) html = `<option value="0">the device has no radio</option>`;
+            sel.innerHTML = html;
+            sel.value = String(st.chip);
+        }
+
+        function renderInfo() {
+            const s = st;
+            const r = (s.radios || []).find((x) => x.id === s.chip);
+            const running = s.kind != null;
+            $("radioInfo").innerHTML = kv([
+                ["Radio", r ? esc(`${r.id}: ${r.model}`) : "—"],
+                ["Firmware", running ? esc(s.fw || "—") : (r ? esc(`revision ${r.fwRev}`) : "—")],
+                ["IEEE address", s.ieee ? `<span class="mono">${esc(s.ieee)}</span>` : "—"],
+                ["Zigbee socket clients", r ? String(r.clients) : "—"],
+                ["Messages received", String(s.msgs)],
+                ["Interview answers", String(s.basic)],
+                ["Last message", s.lastRx != null ? `${dur(s.lastRx)} ago` : "—"],
+                ["Radio set up again", String(s.restarts)],
+            ]);
+
+            const n = s.nwk;
+            $("nwkInfo").innerHTML = n ? kv([
+                ["In the network for", dur(s.joinedMs)],
+                ["Network address", n.short != null ? `<span class="mono">${hex4(n.short)}</span>` : "—"],
+                ["Channel", n.channel != null ? `${n.channel} (${2405 + 5 * (n.channel - 11)} MHz)` : "—"],
+                ["PAN ID", n.panId != null ? `<span class="mono">${hex4(n.panId)}</span>` : "—"],
+                ["Extended PAN ID", n.extPanId ? `<span class="mono">${esc(n.extPanId)}</span>` : "—"],
+                ["TX power", n.txPower != null ? `${n.txPower} dBm` : "—"],
+                ["End devices of this router", s.children != null ? String(s.children) : "—"],
+            ].filter(([k, v]) => !(k === "TX power" && s.kind !== "ezsp"))) :
+                `<tr><td colspan="2" class="text-body-secondary">The radio is in no network.</td></tr>`;
+        }
+
+        function renderNets() {
+            const nets = st.nets || [];
+            const canJoin = ["nonet", "coordinator"].includes(st.state);
+            $("scanBtn").disabled = !canJoin;
+            $("netsAgo").textContent = st.netsAgo != null ? `scanned ${dur(st.netsAgo)} ago` : "";
+            $("netsNote").textContent = !st.enabled ? "Start the router to scan with its radio." :
+                st.state === "joined" ? "The radio is in a network: leave it to scan and join another one." :
+                st.netsAgo == null ? "Press “Scan Zigbee networks” to see the Zigbee networks the radio hears." :
+                (nets.length ? "" : "No network heard on the channels of the scan settings.");
+            $("netsBody").innerHTML = nets.map((n, i) => {
+                const lqiW = Math.round((n.lqi / 255) * 4 * 10) / 10;
+                const join = n.open && n.profile === 2
+                    ? `<button class="btn btn-sm btn-outline-primary py-0" data-join="${i}"${canJoin ? "" : " disabled"}>Join</button>` : "";
+                return `<tr>
+                    <td>${n.channel}</td>
+                    <td class="mono">${hex4(n.panId)}</td>
+                    <td class="mono">${esc(n.extPanId)}</td>
+                    <td>${n.open ? '<span class="badge bg-success">open</span>' : '<span class="badge bg-secondary">closed</span>'}${n.profile !== 2 ? ' <span class="text-body-secondary">(not Zigbee PRO)</span>' : ""}</td>
+                    <td>LQI ${n.lqi}${n.rssi != null ? `, ${n.rssi} dBm` : ""}<span class="lqi-bar" style="width:${lqiW}em"></span></td>
+                    <td>${join}</td></tr>`;
+            }).join("");
+        }
+
+        function renderNeighbors() {
+            const list = st.neighbors;
+            const ezsp = st.kind === "ezsp";
+            $("neighAgo").textContent = st.neighborsAgo != null ? `read ${dur(st.neighborsAgo)} ago` : "";
+            if (st.state !== "joined") {
+                $("neighNote").textContent = "The neighbour table is read while the router is in a network.";
+                $("neighHead").innerHTML = "";
+                $("neighBody").innerHTML = "";
+                return;
+            }
+            $("neighNote").textContent = list == null ? "Not read yet (once a minute, or press Refresh)." :
+                (list.length ? "The nodes the router hears directly." : "No neighbour yet.");
+            $("neighHead").innerHTML = ezsp
+                ? "<tr><th>Address</th><th>IEEE address</th><th>Link quality</th><th>In / out cost</th><th>Age</th></tr>"
+                : "<tr><th>Address</th><th>IEEE address</th><th>Link quality</th><th>Type</th><th>Relation</th><th>Depth</th></tr>";
+            $("neighBody").innerHTML = (list || []).map((n) => {
+                const lqi = `${n.lqi}<span class="lqi-bar" style="width:${Math.round((n.lqi / 255) * 40) / 10}em"></span>`;
+                return ezsp
+                    ? `<tr><td class="mono">${hex4(n.short)}</td><td class="mono">${esc(n.ieee)}</td><td>${lqi}</td><td>${n.inCost} / ${n.outCost}</td><td>${n.age}</td></tr>`
+                    : `<tr><td class="mono">${hex4(n.short)}</td><td class="mono">${esc(n.ieee)}</td><td>${lqi}</td><td>${NODE_TYPES[n.type] || n.type}</td><td>${RELATIONS[n.relation] || n.relation}</td><td>${n.depth}</td></tr>`;
+            }).join("");
+        }
+
+        function renderSettings() {
+            if (settingsDirty) return;
+            const on = new Set(chanList(st.channels));
+            document.querySelectorAll(".chan").forEach((x) => { x.checked = on.has(+x.value); });
+            if (document.activeElement !== $("txPower")) $("txPower").value = st.txPower;
+            $("saveBtn").disabled = true;
+        }
+
+        function render() {
+            const s = st;
+            const [cls, text, help] = STATES[s.state] || ["bg-secondary", s.state, ""];
+            $("stateBadge").className = "badge " + cls;
+            $("stateBadge").textContent = text;
+            $("verInfo").textContent = `v${s.ver}`;
+            $("stateText").textContent = s.state === "joined" && s.nwk
+                ? `The radio routes in the network ${s.nwk.panId != null ? hex4(s.nwk.panId) : ""} on channel ${s.nwk.channel ?? "?"}.`
+                : help;
+
+            const box = $("msgBox");
+            const msgs = [];
+            if (s.modErr && s.modErr.length) msgs.push("Modules missing: " + s.modErr.join(", "));
+            if (s.msg) msgs.push(s.msg);
+            box.textContent = msgs.join(" · ");
+            box.className = "alert small py-2 mb-2 " + (s.state === "error" ? "alert-danger" : s.state === "waiting" ? "alert-warning" : "alert-secondary");
+
+            const busy = ["starting", "joining", "leaving"].includes(s.state);
+            $("startBtn").disabled = s.enabled && s.state !== "error";
+            $("startBtn").textContent = s.enabled && s.state === "error" ? "Try again" : "Start router";
+            $("stopBtn").disabled = !s.enabled;
+            $("leaveBtn").classList.toggle("d-none", s.state !== "joined" && s.state !== "leaving");
+            $("leaveBtn").disabled = s.state !== "joined";
+            $("refreshBtn").disabled = s.state !== "joined" || busy;
+            $("txPowerCol").classList.toggle("d-none", s.kind === "znp" || (s.kind == null && (selectedRadio() || {}).kind === "znp"));
+
+            renderRadios();
+            renderInfo();
+            renderNets();
+            renderNeighbors();
+            renderSettings();
+        }
+
+        function logLine(agoMs, level, text) {
+            const t = new Date(Date.now() - agoMs);
+            const div = document.createElement("div");
+            div.className = level === "error" ? "text-danger" : "text-body-secondary";
+            div.textContent = `[${t.toLocaleTimeString()}] ${text}`;
+            const box = $("log");
+            const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+            box.appendChild(div);
+            while (box.childNodes.length > LOG_MAX) box.firstChild.remove();
+            if (atEnd) box.scrollTop = box.scrollHeight;
+        }
+
+        // ================= confirmations =================
+        function ask(text, label, action) {
+            $("confirmText").textContent = text;
+            $("confirmYes").textContent = label;
+            confirmAction = action;
+            $("confirmBar").classList.remove("d-none");
+        }
+        function confirmClose() {
+            confirmAction = null;
+            $("confirmBar").classList.add("d-none");
+        }
+        $("confirmYes").addEventListener("click", () => { const a = confirmAction; confirmClose(); if (a) a(); });
+        $("confirmNo").addEventListener("click", confirmClose);
+
+        const CLEARS = "The radio is set up as a coordinator: joining another network clears its own Zigbee network " +
+            "(its devices would have to pair again with Zigbee2MQTT / ZHA).";
+
+        // ================= controls =================
+        $("startBtn").addEventListener("click", () => {
+            const r = selectedRadio();
+            if (!r) return;
+            if (r.clients > 0) {
+                ask(`${r.clients} client(s) (Zigbee2MQTT / ZHA) are connected to radio ${r.id}. The router waits until they disconnect.`,
+                    "Start anyway", () => cmd({ cmd: "start" }));
+                return;
+            }
+            cmd({ cmd: "start" });
+        });
+        $("stopBtn").addEventListener("click", () => cmd({ cmd: "stop" }));
+
+        $("chip").addEventListener("change", () => {
+            const id = +$("chip").value;
+            if (st && st.enabled && st.chip !== 0 && id !== st.chip) {
+                ask(`The router moves from radio ${st.chip} to radio ${id}. Radio ${st.chip} goes back to its Zigbee socket.`,
+                    "Move", () => cmd({ cmd: "settings", chip: id }));
+                $("chip").value = String(st.chip);
+                return;
+            }
+            cmd({ cmd: "settings", chip: id });
+        });
+
+        $("scanBtn").addEventListener("click", () => cmd({ cmd: "scan" }));
+        $("refreshBtn").addEventListener("click", () => cmd({ cmd: "refresh" }));
+        $("leaveBtn").addEventListener("click", () => ask(
+            "The radio leaves the network: its coordinator removes it, and the devices that route through it look for another router.",
+            "Leave", () => cmd({ cmd: "leave" })));
+
+        $("netsBody").addEventListener("click", (ev) => {
+            const b = ev.target.closest("[data-join]");
+            if (!b || !st) return;
+            const n = (st.nets || [])[+b.dataset.join];
+            if (!n) return;
+            const go = () => cmd({ cmd: "join", extPan: n.extPanId, panId: n.panId, channel: n.channel });
+            if (st.state === "coordinator") { ask(CLEARS, "Clear and join", go); return; }
+            go();
+        });
+
+        // ================= settings =================
+        for (let c = 11; c <= 26; c++) {
+            $("chanGrid").insertAdjacentHTML("beforeend",
+                `<div class="form-check"><input class="form-check-input chan" type="checkbox" id="ch${c}" value="${c}">` +
+                `<label class="form-check-label" for="ch${c}">${c}</label></div>`);
+        }
+        function markDirty() { settingsDirty = true; $("saveBtn").disabled = false; }
+        document.querySelectorAll(".chan").forEach((x) => x.addEventListener("change", markDirty));
+        document.querySelectorAll("[data-chans]").forEach((b) => b.addEventListener("click", () => {
+            const v = b.dataset.chans;
+            const on = new Set(v === "all" ? chanList(ALL) : v ? v.split(",").map(Number) : []);
+            document.querySelectorAll(".chan").forEach((x) => { x.checked = on.has(+x.value); });
+            markDirty();
+        }));
+        $("txPower").addEventListener("input", markDirty);
+
+        $("saveBtn").addEventListener("click", () => {
+            let mask = 0;
+            document.querySelectorAll(".chan").forEach((x) => { if (x.checked) mask |= 1 << +x.value; });
+            if (!mask) { logLine(0, "error", "choose at least one channel"); return; }
+            const tx = parseInt($("txPower").value, 10);
+            const msg = { cmd: "settings", channels: mask >>> 0 };
+            if (!Number.isNaN(tx)) msg.txPower = tx;
+            cmd(msg);
+            settingsDirty = false;
+            $("saveBtn").disabled = true;
+        });
+
+        // ================= backend messages =================
+        BeApp.ready().then(() => cmd({ cmd: "status" }));
+
+        BeApp.onMessage((raw) => {
+            let m;
+            try { m = JSON.parse(raw); } catch (e) { return; }
+            if (m.type === "status") { st = m; render(); }
+            else if (m.type === "log") logLine(m.ago || 0, m.level, m.text);
+            else if (m.type === "logs") { $("log").innerHTML = ""; (m.list || []).forEach((l) => logLine(l[0], l[1], l[2])); }
+        });
+    </script>
+</body>
+</html>
