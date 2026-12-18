@@ -1,6 +1,6 @@
 {
   "ver": 1,
-  "updated": "2026-10-02T12:08:17Z",
+  "updated": "2026-12-18T13:58:10Z",
   "apps": [
     {
       "name": "TCP Tools",
@@ -25,6 +25,18 @@
       "icon": "apps/usb_terminal/icon.png",
       "minFw": "v3.4.2.dev1",
       "readme": "apps/usb_terminal/README.md"
+    },
+    {
+      "name": "Software Zigbee Router",
+      "folder": "zb_router",
+      "appVer": "1.0.0",
+      "desc": "Zigbee router with a web interface. Uses Zigbee coordinator firmware.",
+      "zip": "dist/zb_router.zip",
+      "size": 115085,
+      "permissions": [],
+      "icon": "apps/zb_router/icon.png",
+      "minFw": "v3.5.0.dev1",
+      "readme": "apps/zb_router/README.md"
     },
     {
       "name": "Zigbee Sniffer",
